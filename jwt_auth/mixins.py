@@ -1,9 +1,7 @@
-import json
-
 from django.http import JsonResponse
 from django.utils.decorators import method_decorator
 from django.views.decorators.csrf import csrf_exempt
-from django.utils.translation import ugettext as _
+from django.utils.translation import gettext as _
 
 import jwt
 from jwt_auth import settings, exceptions
@@ -71,7 +69,7 @@ class JSONWebTokenAuthMixin(object):
             raise exceptions.AuthenticationFailed(_('Invalid Token!'))
         try:
             self.payload = jwt_decode_handler(jwt_value)
-        except jwt.ExpiredSignature:
+        except jwt.ExpiredSignatureError:
             raise exceptions.AuthenticationFailed(_('Signature has expired.'))
         except jwt.DecodeError:
             raise exceptions.AuthenticationFailed(_('Error decoding signature.'))

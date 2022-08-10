@@ -54,7 +54,7 @@ class JSONWebTokenAuthMixinTestCase(TestCase):
         self.assertEqual(response.status_code, 401)
         self.assertEqual(response['WWW-Authenticate'], 'JWT realm="api"')
 
-        expected_error = ['Incorrect authentication credentials.']
+        expected_error = ['Invalid authorization data.']
         self.assertEqual(response_content['errors'], expected_error)
 
     def test_post_no_jwt_header_failing_jwt_auth(self):

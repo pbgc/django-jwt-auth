@@ -1,10 +1,7 @@
-from datetime import datetime
-
 from django import forms
 from django.contrib.auth import authenticate
-from django.utils.translation import ugettext as _
+from django.utils.translation import gettext as _
 
-from jwt_auth import settings
 from jwt_auth.core import User
 
 

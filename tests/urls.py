@@ -1,10 +1,10 @@
-from django.conf.urls import patterns
+from django.urls import path
 
-from tests.views import MockView
+from jwt_auth.views import obtain_jwt_token
+from .views import MockView
 
 
-urlpatterns = patterns(
-    '',
-    (r'^jwt/$', MockView.as_view()),
-    (r'^auth-token/$', 'jwt_auth.views.obtain_jwt_token'),
+urlpatterns = (
+    path('jwt/', MockView.as_view()),
+    path('auth-token/', obtain_jwt_token),
 )

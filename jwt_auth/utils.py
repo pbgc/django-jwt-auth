@@ -10,8 +10,6 @@ except ImportError:
 
 import jwt
 
-from . import settings
-
 
 def blacklist_token(token):
     if redis is not None:
@@ -84,28 +82,24 @@ def jwt_get_user_id_from_payload_handler(payload):
 
 def jwt_encode_handler(payload):
     key = settings.JWT_PRIVATE_KEY or settings.JWT_SECRET_KEY
-    return jwt.encode(
-        payload,
-        key,
-        settings.JWT_ALGORITHM
-    ).decode('utf-8')
+    return jwt.encode(payload, key, settings.JWT_ALGORITHM)
 
 
 def jwt_decode_handler(token):
 
     options = {
         'verify_exp': settings.JWT_VERIFY_EXPIRATION,
+        "verify": settings.JWT_VERIFY,
     }
     key = settings.JWT_PUBLIC_KEY or settings.JWT_SECRET_KEY
     return jwt.decode(
-        token,
-        key,
-        settings.JWT_VERIFY,
+        jwt=token,
+        key=key,
+        algorithms=[settings.JWT_ALGORITHM],
         options=options,
         leeway=settings.JWT_LEEWAY,
         audience=settings.JWT_AUDIENCE,
         issuer=settings.JWT_ISSUER,
-        algorithms=[settings.JWT_ALGORITHM]
     )
 
 
@@ -138,3 +132,7 @@ def get_authorization_header(request):
         auth = auth.encode('iso-8859-1')
 
     return auth
+
+
+# It's here because there is a circular import with settings.py and tests cannot run
+from . import settings
