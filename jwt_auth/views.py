@@ -8,10 +8,10 @@ from django.views.decorators.csrf import csrf_exempt
 from django.views.generic import View
 from django.contrib.auth.signals import user_logged_in
 
-from jwt_auth import settings
-from jwt_auth.forms import JSONWebTokenForm
-from jwt_auth.mixins import JSONWebTokenAuthMixin
-from jwt_auth.utils import blacklist_token
+from . import settings
+from .forms import JSONWebTokenForm
+from .mixins import JSONWebTokenAuthMixin
+from .utils import blacklist_token
 
 jwt_decode_handler = settings.JWT_DECODE_HANDLER
 jwt_get_user_id_from_payload = settings.JWT_PAYLOAD_GET_USER_ID_HANDLER

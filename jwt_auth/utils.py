@@ -2,6 +2,7 @@ from datetime import datetime
 import importlib
 
 from django.contrib.auth import get_user_model
+from django.conf import settings
 
 try:
     import redis
@@ -9,6 +10,27 @@ except ImportError:
     redis = None
 
 import jwt
+
+
+jwt_payload_handler = getattr(settings, 'JWT_DECODE_HANDLER', 'jwt_auth.utils.jwt_decode_handler')
+jwt_encode_handler = getattr(settings, 'JWT_PAYLOAD_HANDLER', 'jwt_auth.utils.jwt_payload_handler')
+
+
+def add_jwt_cookie(response, user):
+
+    payload = jwt_payload_handler(user)
+    if settings.JWT_ALLOW_REFRESH:
+        payload['iat'] = datetime.utcnow().timestamp()
+    token = jwt_encode_handler(payload)
+    expiration = datetime.utcnow() + settings.JWT_EXPIRATION_DELTA
+    response.set_cookie(
+        settings.JWT_AUTH_COOKIE,
+        token,
+        max_age=None,
+        expires=expiration,
+        httponly=True,
+        # samesite="Strict"
+    )
 
 
 def blacklist_token(token):
