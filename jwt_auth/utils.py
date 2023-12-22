@@ -12,11 +12,10 @@ except ImportError:
 import jwt
 
 
-jwt_payload_handler = getattr(settings, 'JWT_DECODE_HANDLER', 'jwt_auth.utils.jwt_decode_handler')
-jwt_encode_handler = getattr(settings, 'JWT_PAYLOAD_HANDLER', 'jwt_auth.utils.jwt_payload_handler')
-
-
 def add_jwt_cookie(response, user):
+
+    jwt_payload_handler = settings.JWT_PAYLOAD_HANDLER
+    jwt_encode_handler = settings.JWT_ENCODE_HANDLER
 
     payload = jwt_payload_handler(user)
     if settings.JWT_ALLOW_REFRESH:

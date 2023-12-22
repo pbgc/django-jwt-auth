@@ -1,8 +1,7 @@
 from django import forms
 from django.contrib.auth import authenticate
+from django.contrib.auth import get_user_model
 from django.utils.translation import gettext as _
-
-from jwt_auth.core import User
 
 
 class JSONWebTokenForm(forms.Form):
@@ -16,7 +15,7 @@ class JSONWebTokenForm(forms.Form):
     @property
     def username_field(self):
         try:
-            return User.USERNAME_FIELD
+            return get_user_model().USERNAME_FIELD
         except AttributeError:
             return 'username'
 

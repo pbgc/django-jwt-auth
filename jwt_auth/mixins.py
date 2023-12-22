@@ -2,16 +2,19 @@ from django.http import JsonResponse
 from django.utils.decorators import method_decorator
 from django.views.decorators.csrf import csrf_exempt
 from django.utils.translation import gettext as _
+from django.contrib.auth import get_user_model
 
 import jwt
-from jwt_auth import settings, exceptions
-from jwt_auth.core import User
+from jwt_auth import settings
+from jwt_auth import exceptions
 from jwt_auth.utils import get_authorization_header
 from jwt_auth.utils import is_token_blacklisted
 
 
 jwt_decode_handler = settings.JWT_DECODE_HANDLER
 jwt_get_user_id_from_payload = settings.JWT_PAYLOAD_GET_USER_ID_HANDLER
+
+USER_MODEL = get_user_model()
 
 
 class JSONWebTokenAuthMixin(object):
@@ -85,10 +88,10 @@ class JSONWebTokenAuthMixin(object):
         try:
             user_id = jwt_get_user_id_from_payload(payload)
             if user_id:
-                user = User.objects.get(pk=user_id, is_active=True)
+                user = USER_MODEL.objects.get(pk=user_id, is_active=True)
             else:
                 raise exceptions.AuthenticationFailed(_('Invalid payload'))
-        except User.DoesNotExist:
+        except USER_MODEL.DoesNotExist:
             raise exceptions.AuthenticationFailed(_('Invalid signature'))
 
         return user

@@ -13,6 +13,7 @@ from .forms import JSONWebTokenForm
 from .mixins import JSONWebTokenAuthMixin
 from .utils import blacklist_token
 
+
 jwt_decode_handler = settings.JWT_DECODE_HANDLER
 jwt_get_user_id_from_payload = settings.JWT_PAYLOAD_GET_USER_ID_HANDLER
 jwt_payload_handler = settings.JWT_PAYLOAD_HANDLER
