@@ -1,6 +1,7 @@
 from datetime import datetime
 import importlib
 
+from django.http import JsonResponse
 from django.contrib.auth import get_user_model
 from django.conf import settings
 
@@ -10,6 +11,28 @@ except ImportError:
     redis = None
 
 import jwt
+
+
+def get_impersonated_response(request, user_id):
+
+    jwt_payload_handler = settings.JWT_PAYLOAD_HANDLER
+    jwt_encode_handler = settings.JWT_ENCODE_HANDLER
+
+    user = get_user_model().objects.get(pk=user_id)
+    payload = jwt_payload_handler(user)
+    # Include original issued at time for a brand new token,
+    # to allow token refresh
+    if settings.JWT_ALLOW_REFRESH:
+        payload['iat'] = datetime.utcnow().timestamp()
+
+    request.user = user
+
+    token = jwt_encode_handler(payload)
+
+    return JsonResponse({
+        'token': token,
+        'expiresIn': settings.JWT_EXPIRATION_DELTA.total_seconds()
+    })
 
 
 def add_jwt_cookie(response, user):
