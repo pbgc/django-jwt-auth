@@ -29,10 +29,23 @@ def get_impersonated_response(request, user_id):
 
     token = jwt_encode_handler(payload)
 
-    return JsonResponse({
+    response = JsonResponse({
         'token': token,
         'expiresIn': settings.JWT_EXPIRATION_DELTA.total_seconds()
     })
+
+    if settings.JWT_AUTH_COOKIE is not None:
+        expiration = datetime.utcnow() + settings.JWT_EXPIRATION_DELTA
+        response.set_cookie(
+            settings.JWT_AUTH_COOKIE,
+            token,
+            max_age=None,
+            expires=expiration,
+            httponly=True,
+            # samesite="Strict"
+        )
+
+    return response
 
 
 def add_jwt_cookie(response, user):
