@@ -1,5 +1,13 @@
+import datetime
+
 DEBUG = False
 TEMPLATE_DEBUG = DEBUG
+
+# JWT refresh-token configuration used by the test suite
+JWT_ALLOW_REFRESH = True
+JWT_REFRESH_EXPIRATION_DELTA = datetime.timedelta(days=7)
+JWT_REFRESH_TOKEN_ROTATION = True
+JWT_REFRESH_AUTH_COOKIE = 'refresh_token'
 
 TIME_ZONE = 'UTC'
 LANGUAGE_CODE = 'en-US'

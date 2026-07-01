@@ -41,6 +41,52 @@ Now in order to access protected api urls you must include the `Authorization: B
 $ curl -H "Authorization: Bearer <your_token>" http://localhost:8000/protected-url/
 ```
 
+## Refresh tokens
+
+When `JWT_ALLOW_REFRESH` is enabled, the login endpoint issues **two** tokens:
+a short-lived **access token** (used to authenticate API requests) and a
+longer-lived **refresh token** (used only to obtain new access tokens).
+
+```json
+{
+    "token": "<access_token>",
+    "expiresIn": 300,
+    "refreshToken": "<refresh_token>",
+    "refreshExpiresIn": 604800
+}
+```
+
+Add the refresh and (optionally) invalidate routes to your `urls.py`:
+
+```python
+from jwt_auth.views import refresh_jwt_token, invalidate_jwt_token
+
+urlpatterns += [
+    path('api-token-refresh/', refresh_jwt_token),
+    path('api-token-invalidate/', invalidate_jwt_token),
+]
+```
+
+To get a new access token, POST the **refresh token** to the refresh endpoint.
+It is transported exactly like the access token — either in the
+`Authorization: Bearer <refresh_token>` header or in the refresh cookie
+(`JWT_REFRESH_AUTH_COOKIE`):
+
+```bash
+$ curl -X POST -H "Authorization: Bearer <refresh_token>" http://localhost:8000/api-token-refresh/
+```
+
+Because this endpoint validates the **refresh token** (and no longer requires a
+still-valid access token), the refresh window is the refresh token's own
+lifetime (`JWT_REFRESH_EXPIRATION_DELTA`) — not the access token's. The two
+token kinds are tagged with a `token_type` claim (`"access"` / `"refresh"`), so
+a refresh token cannot be used to authenticate API requests and an access token
+cannot be used to refresh.
+
+With `JWT_REFRESH_TOKEN_ROTATION` enabled (the default), each refresh returns a
+brand new refresh token and blacklists the one just used, so a leaked or
+replayed refresh token can be detected and rejected (requires Redis).
+
 ## Additional Settings
 There are some additional settings that you can override similar to how you'd do it with Django REST framework itself. Here are all the available defaults.
 
@@ -57,7 +103,12 @@ JWT_LEEWAY = 0
 JWT_EXPIRATION_DELTA = datetime.timedelta(seconds=300)
 JWT_ALLOW_REFRESH = False
 JWT_REFRESH_EXPIRATION_DELTA = datetime.timedelta(days=7)
+JWT_REFRESH_PAYLOAD_HANDLER = 'jwt_auth.utils.jwt_refresh_payload_handler'
+JWT_REFRESH_TOKEN_ROTATION = True
 JWT_AUTH_HEADER_PREFIX = 'Bearer'
+JWT_AUTH_COOKIE = None
+JWT_REFRESH_AUTH_COOKIE = None
+JWT_REFRESH_AUTH_COOKIE_PATH = '/'
 ```
 This packages uses the JSON Web Token Python implementation, [PyJWT](https://github.com/progrium/pyjwt) and allows to modify some of it's available options.
 
@@ -108,12 +159,43 @@ This is an instance of Python's `datetime.timedelta`. This will be added to `dat
 Default is `datetime.timedelta(seconds=300)`(5 minutes).
 
 ### JWT_ALLOW_REFRESH
-Enable token refresh functionality. Token issued from `rest_framework_jwt.views.obtain_jwt_token` will have an `orig_iat` field. Default is `False`
+Enable token refresh functionality. When `True`, `obtain_jwt_token` issues a
+separate refresh token alongside the access token. Default is `False`.
 
 ### JWT_REFRESH_EXPIRATION_DELTA
-Limit on token refresh, is a `datetime.timedelta` instance. This is how much time after the original token that future tokens can be refreshed from.
+The lifetime of the refresh token, as a `datetime.timedelta` instance. This is
+how long a refresh token remains valid to mint new access tokens.
 
 Default is `datetime.timedelta(days=7)` (7 days).
+
+### JWT_REFRESH_PAYLOAD_HANDLER
+Specify a custom function to generate the refresh token payload. Must include a
+`token_type` of `"refresh"`.
+
+### JWT_REFRESH_TOKEN_ROTATION
+When `True`, every refresh returns a new refresh token and blacklists the one
+just used (reuse detection / requires Redis). Set to `False` to keep using the
+same refresh token until it expires.
+
+Default is `True`.
+
+### JWT_AUTH_COOKIE
+Name of the HttpOnly cookie used to carry the access token. When set, the token
+is also accepted from this cookie (in addition to the `Authorization` header).
+
+Default is `None` (cookie disabled).
+
+### JWT_REFRESH_AUTH_COOKIE
+Name of the HttpOnly cookie used to carry the refresh token. When set, the
+refresh endpoint also accepts the refresh token from this cookie.
+
+Default is `None` (cookie disabled).
+
+### JWT_REFRESH_AUTH_COOKIE_PATH
+Path scope for the refresh cookie. Set it to your refresh endpoint (e.g.
+`'/api-token-refresh/'`) so the refresh token is not sent on every request.
+
+Default is `'/'`.
 
 ### JWT_PAYLOAD_HANDLER
 Specify a custom function to generate the token payload

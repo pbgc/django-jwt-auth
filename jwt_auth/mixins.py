@@ -41,13 +41,19 @@ class JSONWebTokenAuthMixin(object):
         return super().dispatch(request, *args, **kwargs)
 
     @staticmethod
-    def get_jwt_value(request):
+    def get_jwt_value(request, cookie_name=None):
+        # ``cookie_name`` lets callers reuse this header-or-cookie lookup for a
+        # different token (e.g. the refresh token cookie). Defaults to the
+        # access token cookie to preserve the original behaviour.
+        if cookie_name is None:
+            cookie_name = settings.JWT_AUTH_COOKIE
+
         auth = get_authorization_header(request).split()
         auth_header_prefix = settings.JWT_AUTH_HEADER_PREFIX.lower()
 
         if not auth:
-            if settings.JWT_AUTH_COOKIE:
-                auth = request.COOKIES.get(settings.JWT_AUTH_COOKIE, None)
+            if cookie_name:
+                auth = request.COOKIES.get(cookie_name, None)
                 if auth is not None:
                     return auth
             raise exceptions.AuthenticationFailed(_("Invalid authorization data."))
@@ -76,6 +82,11 @@ class JSONWebTokenAuthMixin(object):
             raise exceptions.AuthenticationFailed(_('Signature has expired.'))
         except jwt.DecodeError:
             raise exceptions.AuthenticationFailed(_('Error decoding signature.'))
+
+        # A refresh token must never authenticate an API request. Legacy
+        # tokens (no token_type) are still accepted for backwards compat.
+        if self.payload.get('token_type') == 'refresh':
+            raise exceptions.AuthenticationFailed(_('Invalid token type.'))
 
         user = self.authenticate_credentials(self.payload)
 

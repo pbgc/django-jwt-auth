@@ -1,102 +1,44 @@
 from datetime import datetime
 import importlib
+import uuid
 
-from django.http import JsonResponse
 from django.contrib.auth import get_user_model
-from django.conf import settings
-
-try:
-    import redis
-except ImportError:
-    redis = None
 
 import jwt
 
 
-def get_impersonated_response(request, user_id):
-
-    jwt_payload_handler = settings.JWT_PAYLOAD_HANDLER
-    jwt_encode_handler = settings.JWT_ENCODE_HANDLER
-
-    user = get_user_model().objects.get(pk=user_id)
-    payload = jwt_payload_handler(user)
-    # Include original issued at time for a brand new token,
-    # to allow token refresh
-    if settings.JWT_ALLOW_REFRESH:
-        payload['iat'] = datetime.utcnow().timestamp()
-
-    request.user = user
-
-    token = jwt_encode_handler(payload)
-
-    response = JsonResponse({
-        'token': token,
-        'expiresIn': settings.JWT_EXPIRATION_DELTA.total_seconds()
-    })
-
-    if settings.JWT_AUTH_COOKIE is not None:
-        expiration = datetime.utcnow() + settings.JWT_EXPIRATION_DELTA
-        response.set_cookie(
-            settings.JWT_AUTH_COOKIE,
-            token,
-            max_age=None,
-            expires=expiration,
-            httponly=True,
-            # samesite="Strict"
-        )
-
-    return response
+_blacklist_backend = None
 
 
-def add_jwt_cookie(response, user):
-
-    jwt_payload_handler = settings.JWT_PAYLOAD_HANDLER
-    jwt_encode_handler = settings.JWT_ENCODE_HANDLER
-
-    payload = jwt_payload_handler(user)
-    if settings.JWT_ALLOW_REFRESH:
-        payload['iat'] = datetime.utcnow().timestamp()
-    token = jwt_encode_handler(payload)
-    expiration = datetime.utcnow() + settings.JWT_EXPIRATION_DELTA
-    response.set_cookie(
-        settings.JWT_AUTH_COOKIE,
-        token,
-        max_age=None,
-        expires=expiration,
-        httponly=True,
-        # samesite="Strict"
-    )
+def get_blacklist_backend():
+    """Return the (cached) configured blacklist backend instance."""
+    global _blacklist_backend
+    if _blacklist_backend is None:
+        _blacklist_backend = settings.JWT_BLACKLIST_BACKEND()
+    return _blacklist_backend
 
 
-def blacklist_token(token):
-    if redis is not None:
-        try:
-            r = redis.Redis(
-                host=settings.JWT_REDIS_HOST,
-                port=settings.JWT_REDIS_PORT,
-                db=settings.JWT_REDIS_DB
-            )
-            r.setex(
-                token,
-                settings.JWT_EXPIRATION_DELTA,
-                value="EXPIRED"
-            )
-        except Exception as e:
-            print(e)
+def blacklist_token(token, ttl=None):
+    # ttl controls how long the blacklist entry lives. Defaults to the access
+    # token lifetime; pass JWT_REFRESH_EXPIRATION_DELTA when blacklisting a
+    # (longer lived) refresh token so the entry outlives the token itself.
+    if ttl is None:
+        ttl = settings.JWT_EXPIRATION_DELTA
+    try:
+        get_blacklist_backend().blacklist(token, ttl)
+    except Exception as e:
+        print(e)
 
 
 def is_token_blacklisted(token):
-    if redis is not None:
-        try:
-            r = redis.Redis(
-                host=settings.JWT_REDIS_HOST,
-                port=settings.JWT_REDIS_PORT,
-                db=settings.JWT_REDIS_DB
-            )
-            return r.get(token) is not None
-        except Exception as e:
-            print(e)
-    return False
+    try:
+        return get_blacklist_backend().is_blacklisted(token)
+    except Exception as e:
+        print(e)
+        # Fail closed by default: if the backend can't be reached we treat the
+        # token as blacklisted, so an outage can't silently re-validate revoked
+        # tokens. Set JWT_BLACKLIST_FAIL_OPEN = True to keep accepting them.
+        return not settings.JWT_BLACKLIST_FAIL_OPEN
 
 
 def jwt_payload_handler(user):
@@ -114,11 +56,38 @@ def jwt_payload_handler(user):
     payload = {
         "user_id": user.pk,
         username_field: username,
+        "token_type": "access",
         "exp": datetime.utcnow() + settings.JWT_EXPIRATION_DELTA
     }
 
     if hasattr(user, 'email'):
         payload['email'] = user.email
+
+    if settings.JWT_AUDIENCE is not None:
+        payload['aud'] = settings.JWT_AUDIENCE
+
+    if settings.JWT_ISSUER is not None:
+        payload['iss'] = settings.JWT_ISSUER
+
+    return payload
+
+
+def jwt_refresh_payload_handler(user):
+    """
+    Build the payload for a (long lived) refresh token.
+
+    Kept deliberately minimal: it only needs to identify the user and carry
+    its own expiry. The ``jti`` makes every refresh token unique so rotation
+    can blacklist a specific one even when two are issued within the same
+    second.
+    """
+    payload = {
+        "user_id": user.pk,
+        "token_type": "refresh",
+        "jti": uuid.uuid4().hex,
+        "iat": datetime.utcnow(),
+        "exp": datetime.utcnow() + settings.JWT_REFRESH_EXPIRATION_DELTA,
+    }
 
     if settings.JWT_AUDIENCE is not None:
         payload['aud'] = settings.JWT_AUDIENCE

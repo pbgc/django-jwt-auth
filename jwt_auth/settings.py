@@ -21,6 +21,10 @@ JWT_PAYLOAD_GET_USER_ID_HANDLER = import_from_string(
     getattr(settings, 'JWT_PAYLOAD_GET_USER_ID_HANDLER', 'jwt_auth.utils.jwt_get_user_id_from_payload_handler')
 )
 
+JWT_REFRESH_PAYLOAD_HANDLER = import_from_string(
+    getattr(settings, 'JWT_REFRESH_PAYLOAD_HANDLER', 'jwt_auth.utils.jwt_refresh_payload_handler')
+)
+
 JWT_PRIVATE_KEY = getattr(settings, 'JWT_PRIVATE_KEY', None)
 
 JWT_PUBLIC_KEY = getattr(settings, 'JWT_PUBLIC_KEY', None)
@@ -48,6 +52,13 @@ JWT_AUDIENCE = getattr(settings, 'JWT_AUDIENCE', None)
 JWT_ISSUER = getattr(settings, 'JWT_ISSUER', None)
 
 JWT_AUTH_COOKIE = getattr(settings, 'JWT_AUTH_COOKIE', None)
+
+# Refresh token transport / behaviour
+JWT_REFRESH_AUTH_COOKIE = getattr(settings, 'JWT_REFRESH_AUTH_COOKIE', None)
+
+JWT_REFRESH_AUTH_COOKIE_PATH = getattr(settings, 'JWT_REFRESH_AUTH_COOKIE_PATH', '/')
+
+JWT_REFRESH_TOKEN_ROTATION = getattr(settings, 'JWT_REFRESH_TOKEN_ROTATION', True)
 
 JWT_REDIS_HOST = getattr(settings, 'JWT_REDIS_HOST', "localhost")
 JWT_REDIS_PORT = getattr(settings, 'JWT_REDIS_PORT', 6379)

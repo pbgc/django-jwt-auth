@@ -1,23 +1,44 @@
 import json
-from datetime import datetime, timedelta
+from datetime import datetime
 
 from django.utils.translation import gettext as _
 from django.http import JsonResponse
 from django.utils.decorators import method_decorator
 from django.views.decorators.csrf import csrf_exempt
 from django.views.generic import View
+from django.contrib.auth import get_user_model
 from django.contrib.auth.signals import user_logged_in
 
+import jwt
+
 from . import settings
+from . import exceptions
 from .forms import JSONWebTokenForm
 from .mixins import JSONWebTokenAuthMixin
-from .utils import blacklist_token
+from .utils import blacklist_token, is_token_blacklisted
 
 
 jwt_decode_handler = settings.JWT_DECODE_HANDLER
 jwt_get_user_id_from_payload = settings.JWT_PAYLOAD_GET_USER_ID_HANDLER
 jwt_payload_handler = settings.JWT_PAYLOAD_HANDLER
+jwt_refresh_payload_handler = settings.JWT_REFRESH_PAYLOAD_HANDLER
 jwt_encode_handler = settings.JWT_ENCODE_HANDLER
+
+USER_MODEL = get_user_model()
+
+
+def _set_token_cookie(response, cookie_name, token, expiration_delta, path='/'):
+    """Set an HttpOnly cookie for a token, expiring with the token."""
+    if cookie_name is not None:
+        response.set_cookie(
+            cookie_name,
+            token,
+            max_age=None,
+            expires=datetime.utcnow() + expiration_delta,
+            httponly=True,
+            path=path,
+            # samesite="Strict"
+        )
 
 
 @method_decorator(csrf_exempt, name='dispatch')
@@ -37,14 +58,7 @@ class ObtainJSONWebToken(View):
             return JsonResponse({'errors': form.errors}, status=400)
 
         user = form.cleaned_data["user"]
-        payload = jwt_payload_handler(user)
-
-        # Include original issued at time for a brand new token,
-        # to allow token refresh
-        if settings.JWT_ALLOW_REFRESH:
-            payload['iat'] = datetime.utcnow().timestamp()
-
-        token = jwt_encode_handler(payload)
+        token = jwt_encode_handler(jwt_payload_handler(user))
 
         # put the user in the request
         # this is to enable login loging for example
@@ -56,20 +70,32 @@ class ObtainJSONWebToken(View):
         # Update last_login on sucessful authentication
         user_logged_in.send(sender=user.__class__, request=None, user=user)
 
-        response = JsonResponse({
+        response_data = {
             'token': token,
             'expiresIn': settings.JWT_EXPIRATION_DELTA.total_seconds()
-        })
+        }
 
-        if settings.JWT_AUTH_COOKIE is not None:
-            expiration = datetime.utcnow() + settings.JWT_EXPIRATION_DELTA
-            response.set_cookie(
-                settings.JWT_AUTH_COOKIE,
-                token,
-                max_age=None,
-                expires=expiration,
-                httponly=True,
-                # samesite="Strict"
+        # Issue a separate, longer lived refresh token. It can be used to mint
+        # new access tokens even after the access token itself has expired.
+        refresh_token = None
+        if settings.JWT_ALLOW_REFRESH:
+            refresh_token = jwt_encode_handler(jwt_refresh_payload_handler(user))
+            response_data['refreshToken'] = refresh_token
+            response_data['refreshExpiresIn'] = \
+                settings.JWT_REFRESH_EXPIRATION_DELTA.total_seconds()
+
+        response = JsonResponse(response_data)
+
+        _set_token_cookie(
+            response, settings.JWT_AUTH_COOKIE, token, settings.JWT_EXPIRATION_DELTA
+        )
+        if refresh_token is not None:
+            _set_token_cookie(
+                response,
+                settings.JWT_REFRESH_AUTH_COOKIE,
+                refresh_token,
+                settings.JWT_REFRESH_EXPIRATION_DELTA,
+                path=settings.JWT_REFRESH_AUTH_COOKIE_PATH,
             )
 
         return response
@@ -79,41 +105,77 @@ obtain_jwt_token = ObtainJSONWebToken.as_view()
 
 
 @method_decorator(csrf_exempt, name='dispatch')
-class RefreshJSONWebToken(JSONWebTokenAuthMixin, View):
+class RefreshJSONWebToken(View):
+    """
+    Exchange a valid refresh token for a new access token.
+
+    The refresh token is transported exactly like the access token: either in
+    the ``Authorization: Bearer <token>`` header or in the refresh cookie
+    (``JWT_REFRESH_AUTH_COOKIE``). Crucially, this endpoint no longer requires
+    a still-valid *access* token, so the refresh window is the refresh token's
+    own lifetime (``JWT_REFRESH_EXPIRATION_DELTA``).
+    """
     http_method_names = ['post']
 
     def post(self, request, *args, **kwargs):
-        # Get and check 'iat'
-        orig_iat = self.payload.get('iat')
-        if orig_iat:
-            # Verify expiration
-            refresh_limit = settings.JWT_REFRESH_EXPIRATION_DELTA
-            if isinstance(refresh_limit, timedelta):
-                refresh_limit = (refresh_limit.days * 24 * 3600 + refresh_limit.seconds)
-            expiration_timestamp = orig_iat + int(refresh_limit)
-            now_timestamp = datetime.utcnow().timestamp()
-            if now_timestamp > expiration_timestamp:
-                return JsonResponse({'errors': _('Refresh has expired.')}, status=400)
-        else:
-            return JsonResponse({'errors': _('iat field is required.')}, status=400)
+        try:
+            refresh_token = JSONWebTokenAuthMixin.get_jwt_value(
+                request, settings.JWT_REFRESH_AUTH_COOKIE
+            )
+        except exceptions.AuthenticationFailed as e:
+            return JsonResponse({'errors': [str(e)]}, status=401)
 
-        new_payload = jwt_payload_handler(request.user)
-        new_payload['iat'] = orig_iat
+        if refresh_token is not None and is_token_blacklisted(refresh_token):
+            return JsonResponse({'errors': [_('Invalid Token!')]}, status=401)
 
-        token = jwt_encode_handler(new_payload)
-        response = JsonResponse({
+        try:
+            payload = jwt_decode_handler(refresh_token)
+        except jwt.ExpiredSignatureError:
+            return JsonResponse({'errors': [_('Refresh token has expired.')]}, status=401)
+        except jwt.InvalidTokenError:
+            return JsonResponse({'errors': [_('Error decoding refresh token.')]}, status=401)
+
+        if payload.get('token_type') != 'refresh':
+            return JsonResponse({'errors': [_('Not a refresh token.')]}, status=401)
+
+        try:
+            user_id = jwt_get_user_id_from_payload(payload)
+            if not user_id:
+                raise USER_MODEL.DoesNotExist
+            user = USER_MODEL.objects.get(pk=user_id, is_active=True)
+        except USER_MODEL.DoesNotExist:
+            return JsonResponse({'errors': [_('Invalid refresh token.')]}, status=401)
+
+        token = jwt_encode_handler(jwt_payload_handler(user))
+        response_data = {
             'token': token,
             'expiresIn': settings.JWT_EXPIRATION_DELTA.total_seconds()
-        })
-        if settings.JWT_AUTH_COOKIE is not None:
-            expiration = datetime.utcnow() + settings.JWT_EXPIRATION_DELTA
-            response.set_cookie(
-                settings.JWT_AUTH_COOKIE,
-                token,
-                max_age=None,
-                expires=expiration,
-                httponly=True
+        }
+
+        # Rotation: hand out a brand new refresh token and invalidate the one
+        # just used, so a leaked/replayed refresh token can be detected.
+        new_refresh_token = None
+        if settings.JWT_REFRESH_TOKEN_ROTATION:
+            new_refresh_token = jwt_encode_handler(jwt_refresh_payload_handler(user))
+            blacklist_token(refresh_token, ttl=settings.JWT_REFRESH_EXPIRATION_DELTA)
+            response_data['refreshToken'] = new_refresh_token
+            response_data['refreshExpiresIn'] = \
+                settings.JWT_REFRESH_EXPIRATION_DELTA.total_seconds()
+
+        response = JsonResponse(response_data)
+
+        _set_token_cookie(
+            response, settings.JWT_AUTH_COOKIE, token, settings.JWT_EXPIRATION_DELTA
+        )
+        if new_refresh_token is not None:
+            _set_token_cookie(
+                response,
+                settings.JWT_REFRESH_AUTH_COOKIE,
+                new_refresh_token,
+                settings.JWT_REFRESH_EXPIRATION_DELTA,
+                path=settings.JWT_REFRESH_AUTH_COOKIE_PATH,
             )
+
         return response
 
 
@@ -131,9 +193,26 @@ class InvalidateJSONWebToken(View):
                 blacklist_token(token)
         except Exception as e:
             print(e)
+
+        # Also invalidate the refresh token if it was sent as a cookie.
+        try:
+            if settings.JWT_REFRESH_AUTH_COOKIE is not None:
+                refresh_token = request.COOKIES.get(settings.JWT_REFRESH_AUTH_COOKIE)
+                if refresh_token is not None:
+                    blacklist_token(
+                        refresh_token, ttl=settings.JWT_REFRESH_EXPIRATION_DELTA
+                    )
+        except Exception as e:
+            print(e)
+
         response = JsonResponse({})
         if settings.JWT_AUTH_COOKIE is not None:
             response.delete_cookie(settings.JWT_AUTH_COOKIE)
+        if settings.JWT_REFRESH_AUTH_COOKIE is not None:
+            response.delete_cookie(
+                settings.JWT_REFRESH_AUTH_COOKIE,
+                path=settings.JWT_REFRESH_AUTH_COOKIE_PATH,
+            )
         return response
 
 
