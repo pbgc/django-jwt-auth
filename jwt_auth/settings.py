@@ -63,3 +63,13 @@ JWT_REFRESH_TOKEN_ROTATION = getattr(settings, 'JWT_REFRESH_TOKEN_ROTATION', Tru
 JWT_REDIS_HOST = getattr(settings, 'JWT_REDIS_HOST', "localhost")
 JWT_REDIS_PORT = getattr(settings, 'JWT_REDIS_PORT', 6379)
 JWT_REDIS_DB = getattr(settings, 'JWT_REDIS_DB', 0)
+
+# Token blacklist backend. Defaults to the database (always available wherever
+# Django runs); use jwt_auth.backends.RedisBlacklistBackend for Redis.
+JWT_BLACKLIST_BACKEND = import_from_string(
+    getattr(settings, 'JWT_BLACKLIST_BACKEND', 'jwt_auth.backends.DatabaseBlacklistBackend')
+)
+
+# When the blacklist backend can't be reached, whether to accept the token
+# (fail open) or reject it (fail closed). Defaults to fail closed.
+JWT_BLACKLIST_FAIL_OPEN = getattr(settings, 'JWT_BLACKLIST_FAIL_OPEN', False)

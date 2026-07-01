@@ -85,7 +85,7 @@ cannot be used to refresh.
 
 With `JWT_REFRESH_TOKEN_ROTATION` enabled (the default), each refresh returns a
 brand new refresh token and blacklists the one just used, so a leaked or
-replayed refresh token can be detected and rejected (requires Redis).
+replayed refresh token can be detected and rejected.
 
 ### Logout
 
@@ -94,8 +94,43 @@ supported channel — the `Authorization: Bearer <token>` header (access *or*
 refresh token, detected via `token_type`) and the access/refresh cookies — and
 clears both cookies. Sending the refresh token in the header lets a client
 revoke it explicitly even when `JWT_REFRESH_AUTH_COOKIE_PATH` is scoped to the
-refresh endpoint (so the cookie isn't sent to the logout URL). Blacklisting
-requires Redis.
+refresh endpoint (so the cookie isn't sent to the logout URL).
+
+## Token blacklist / revocation
+
+Token invalidation and refresh-token rotation rely on a blacklist backend,
+selectable with `JWT_BLACKLIST_BACKEND`:
+
+- **Database (default)** — `jwt_auth.backends.DatabaseBlacklistBackend`. Works
+  wherever Django runs, so revocation never silently no-ops. Requires adding
+  `jwt_auth` to `INSTALLED_APPS` and running `migrate`. Only the SHA-256 hash
+  of each token is stored, never the raw token.
+- **Redis** — `jwt_auth.backends.RedisBlacklistBackend`. Faster (no DB hit on
+  the auth path) and self-expiring, but revocation is lost if Redis is down.
+  Configure with `JWT_REDIS_HOST` / `JWT_REDIS_PORT` / `JWT_REDIS_DB`.
+
+If the backend can't be reached, the token is rejected (fail closed); set
+`JWT_BLACKLIST_FAIL_OPEN = True` to keep accepting tokens instead.
+
+### Purging expired entries (database backend)
+
+Blacklist rows are only kept until the token would have expired anyway, so the
+table needs occasional cleanup. Run the management command from cron:
+
+```bash
+$ python manage.py clearexpiredtokens
+```
+
+Or, if you use Celery, schedule the bundled task (Celery is optional and not a
+dependency) daily via Celery beat:
+
+```python
+# jwt_auth.tasks.purge_expired_blacklisted_tokens_task
+'purge-jwt-blacklist': {
+    'task': 'jwt_auth.purge_expired_blacklisted_tokens',
+    'schedule': crontab(hour=3, minute=0),
+}
+```
 
 ## Additional Settings
 There are some additional settings that you can override similar to how you'd do it with Django REST framework itself. Here are all the available defaults.
@@ -119,6 +154,8 @@ JWT_AUTH_HEADER_PREFIX = 'Bearer'
 JWT_AUTH_COOKIE = None
 JWT_REFRESH_AUTH_COOKIE = None
 JWT_REFRESH_AUTH_COOKIE_PATH = '/'
+JWT_BLACKLIST_BACKEND = 'jwt_auth.backends.DatabaseBlacklistBackend'
+JWT_BLACKLIST_FAIL_OPEN = False
 ```
 This packages uses the JSON Web Token Python implementation, [PyJWT](https://github.com/progrium/pyjwt) and allows to modify some of it's available options.
 
@@ -206,6 +243,19 @@ Path scope for the refresh cookie. Set it to your refresh endpoint (e.g.
 `'/api-token-refresh/'`) so the refresh token is not sent on every request.
 
 Default is `'/'`.
+
+### JWT_BLACKLIST_BACKEND
+Dotted path to the blacklist backend used for token invalidation and refresh
+rotation. Ships with `jwt_auth.backends.DatabaseBlacklistBackend` (default) and
+`jwt_auth.backends.RedisBlacklistBackend`. See *Token blacklist / revocation*.
+
+Default is `'jwt_auth.backends.DatabaseBlacklistBackend'`.
+
+### JWT_BLACKLIST_FAIL_OPEN
+When the blacklist backend can't be reached, whether to accept the token (`True`,
+fail open) or reject it (`False`, fail closed).
+
+Default is `False`.
 
 ### JWT_PAYLOAD_HANDLER
 Specify a custom function to generate the token payload

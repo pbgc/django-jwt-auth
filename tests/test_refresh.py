@@ -1,12 +1,16 @@
 import json
+from datetime import timedelta
 from unittest import mock
 
 import pytest
 from django.test import TestCase
 from django.test.client import Client
+from django.core.management import call_command
 from django.contrib.auth import get_user_model
+from django.utils import timezone
 
 from jwt_auth import settings, utils
+from jwt_auth.models import BlacklistedToken
 
 User = get_user_model()
 
@@ -168,3 +172,56 @@ class RefreshJSONWebTokenTestCase(TestCase):
         }
         self.assertIn(refresh_token, calls)
         self.assertEqual(calls[refresh_token], settings.JWT_REFRESH_EXPIRATION_DELTA)
+
+    def test_old_refresh_token_rejected_after_rotation(self):
+        """The rotated-away refresh token is actually blacklisted (DB backend)."""
+        old_refresh = self._login()['refreshToken']
+
+        first = self.client.post(
+            '/refresh-token/',
+            content_type='application/json',
+            HTTP_AUTHORIZATION=self._bearer(old_refresh),
+        )
+        self.assertEqual(first.status_code, 200)
+
+        reuse = self.client.post(
+            '/refresh-token/',
+            content_type='application/json',
+            HTTP_AUTHORIZATION=self._bearer(old_refresh),
+        )
+        self.assertEqual(reuse.status_code, 401)
+
+    def test_refresh_token_rejected_after_logout(self):
+        refresh_token = self._login()['refreshToken']
+
+        logout = self.client.post(
+            '/invalidate-token/',
+            content_type='application/json',
+            HTTP_AUTHORIZATION=self._bearer(refresh_token),
+        )
+        self.assertEqual(logout.status_code, 200)
+
+        reuse = self.client.post(
+            '/refresh-token/',
+            content_type='application/json',
+            HTTP_AUTHORIZATION=self._bearer(refresh_token),
+        )
+        self.assertEqual(reuse.status_code, 401)
+
+
+@pytest.mark.django_db
+class ClearExpiredTokensTestCase(TestCase):
+    def test_command_purges_only_expired_tokens(self):
+        BlacklistedToken.objects.create(
+            token_hash='a' * 64, expires_at=timezone.now() - timedelta(days=1)
+        )
+        BlacklistedToken.objects.create(
+            token_hash='b' * 64, expires_at=timezone.now() + timedelta(days=1)
+        )
+
+        call_command('clearexpiredtokens')
+
+        remaining = set(
+            BlacklistedToken.objects.values_list('token_hash', flat=True)
+        )
+        self.assertEqual(remaining, {'b' * 64})
