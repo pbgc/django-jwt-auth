@@ -87,6 +87,16 @@ With `JWT_REFRESH_TOKEN_ROTATION` enabled (the default), each refresh returns a
 brand new refresh token and blacklists the one just used, so a leaked or
 replayed refresh token can be detected and rejected (requires Redis).
 
+### Logout
+
+`invalidate_jwt_token` blacklists every token the client presents, in any
+supported channel — the `Authorization: Bearer <token>` header (access *or*
+refresh token, detected via `token_type`) and the access/refresh cookies — and
+clears both cookies. Sending the refresh token in the header lets a client
+revoke it explicitly even when `JWT_REFRESH_AUTH_COOKIE_PATH` is scoped to the
+refresh endpoint (so the cookie isn't sent to the logout URL). Blacklisting
+requires Redis.
+
 ## Additional Settings
 There are some additional settings that you can override similar to how you'd do it with Django REST framework itself. Here are all the available defaults.
 

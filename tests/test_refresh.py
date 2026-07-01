@@ -1,11 +1,12 @@
 import json
+from unittest import mock
 
 import pytest
 from django.test import TestCase
 from django.test.client import Client
 from django.contrib.auth import get_user_model
 
-from jwt_auth import utils
+from jwt_auth import settings, utils
 
 User = get_user_model()
 
@@ -145,3 +146,25 @@ class RefreshJSONWebTokenTestCase(TestCase):
 
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.cookies['refresh_token']['max-age'], 0)
+
+    def test_invalidate_blacklists_refresh_token_from_header(self):
+        """Logout revokes a refresh token sent in the Authorization header,
+        with the refresh TTL — so a path-scoped cookie isn't required."""
+        refresh_token = self._login()['refreshToken']
+
+        with mock.patch('jwt_auth.views.blacklist_token') as blacklist:
+            response = self.client.post(
+                '/invalidate-token/',
+                content_type='application/json',
+                HTTP_AUTHORIZATION=self._bearer(refresh_token),
+            )
+
+        self.assertEqual(response.status_code, 200)
+
+        calls = {
+            (c.args[0].decode("utf-8") if isinstance(c.args[0], bytes) else c.args[0]):
+                c.kwargs.get('ttl')
+            for c in blacklist.call_args_list
+        }
+        self.assertIn(refresh_token, calls)
+        self.assertEqual(calls[refresh_token], settings.JWT_REFRESH_EXPIRATION_DELTA)

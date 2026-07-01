@@ -15,7 +15,7 @@ from . import settings
 from . import exceptions
 from .forms import JSONWebTokenForm
 from .mixins import JSONWebTokenAuthMixin
-from .utils import blacklist_token, is_token_blacklisted
+from .utils import blacklist_token, is_token_blacklisted, get_authorization_header
 
 
 jwt_decode_handler = settings.JWT_DECODE_HANDLER
@@ -39,6 +39,21 @@ def _set_token_cookie(response, cookie_name, token, expiration_delta, path='/'):
             path=path,
             # samesite="Strict"
         )
+
+
+def _blacklist_token_by_type(token):
+    """Blacklist a token, choosing the TTL from its token_type claim."""
+    if token is None:
+        return
+    ttl = settings.JWT_EXPIRATION_DELTA
+    try:
+        payload = jwt_decode_handler(token)
+        if payload.get('token_type') == 'refresh':
+            ttl = settings.JWT_REFRESH_EXPIRATION_DELTA
+    except Exception:
+        # Can't decode (e.g. expired/invalid) — a short TTL is fine.
+        pass
+    blacklist_token(token, ttl=ttl)
 
 
 @method_decorator(csrf_exempt, name='dispatch')
@@ -187,23 +202,21 @@ class InvalidateJSONWebToken(View):
     http_method_names = ['post']
 
     def post(self, request, *args, **kwargs):
-        try:
-            token = JSONWebTokenAuthMixin.get_jwt_value(request)
-            if token is not None:
-                blacklist_token(token)
-        except Exception as e:
-            print(e)
-
-        # Also invalidate the refresh token if it was sent as a cookie.
-        try:
-            if settings.JWT_REFRESH_AUTH_COOKIE is not None:
-                refresh_token = request.COOKIES.get(settings.JWT_REFRESH_AUTH_COOKIE)
-                if refresh_token is not None:
-                    blacklist_token(
-                        refresh_token, ttl=settings.JWT_REFRESH_EXPIRATION_DELTA
-                    )
-        except Exception as e:
-            print(e)
+        # Blacklist every token the client presents, in any supported channel:
+        # the Authorization header (access *or* refresh token) and the
+        # access/refresh cookies. This lets a client revoke its refresh token
+        # explicitly even when the refresh cookie is path-scoped and therefore
+        # not sent to this endpoint.
+        seen = set()
+        for token in self._collect_tokens(request):
+            key = token.decode("utf-8") if isinstance(token, bytes) else token
+            if key in seen:
+                continue
+            seen.add(key)
+            try:
+                _blacklist_token_by_type(token)
+            except Exception as e:
+                print(e)
 
         response = JsonResponse({})
         if settings.JWT_AUTH_COOKIE is not None:
@@ -214,6 +227,25 @@ class InvalidateJSONWebToken(View):
                 path=settings.JWT_REFRESH_AUTH_COOKIE_PATH,
             )
         return response
+
+    @staticmethod
+    def _collect_tokens(request):
+        tokens = []
+
+        # Authorization: <prefix> <token>
+        auth = get_authorization_header(request).split()
+        prefix = settings.JWT_AUTH_HEADER_PREFIX.lower().encode("utf-8")
+        if len(auth) == 2 and auth[0].lower() == prefix:
+            tokens.append(auth[1])
+
+        # Access and refresh cookies
+        for cookie_name in (settings.JWT_AUTH_COOKIE, settings.JWT_REFRESH_AUTH_COOKIE):
+            if cookie_name is not None:
+                cookie = request.COOKIES.get(cookie_name)
+                if cookie:
+                    tokens.append(cookie)
+
+        return tokens
 
 
 invalidate_jwt_token = InvalidateJSONWebToken.as_view()
