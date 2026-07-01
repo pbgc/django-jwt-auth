@@ -50,5 +50,5 @@ JWT_ISSUER = getattr(settings, 'JWT_ISSUER', None)
 JWT_AUTH_COOKIE = getattr(settings, 'JWT_AUTH_COOKIE', None)
 
 JWT_REDIS_HOST = getattr(settings, 'JWT_REDIS_HOST', "localhost")
-JWT_REDIS_PORT = getattr(settings, 'JWT_REDIS_HOST', 6379)
+JWT_REDIS_PORT = getattr(settings, 'JWT_REDIS_PORT', 6379)
 JWT_REDIS_DB = getattr(settings, 'JWT_REDIS_DB', 0)
