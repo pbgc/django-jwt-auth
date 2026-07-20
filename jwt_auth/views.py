@@ -1,5 +1,5 @@
 import json
-from datetime import datetime
+from datetime import datetime, timezone
 
 from django.utils.translation import gettext as _
 from django.http import JsonResponse
@@ -34,7 +34,7 @@ def _set_token_cookie(response, cookie_name, token, expiration_delta, path='/'):
             cookie_name,
             token,
             max_age=None,
-            expires=datetime.utcnow() + expiration_delta,
+            expires=datetime.now(timezone.utc) + expiration_delta,
             httponly=True,
             path=path,
             # samesite="Strict"

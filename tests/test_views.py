@@ -4,8 +4,11 @@ import pytest
 from django.test import TestCase
 from django.test.client import Client
 
+from django.contrib.auth import get_user_model
+
 from jwt_auth import utils
-from jwt_auth.core import User
+
+User = get_user_model()
 
 
 @pytest.mark.django_db

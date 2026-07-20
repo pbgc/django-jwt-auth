@@ -43,7 +43,7 @@ JWT_EXPIRATION_DELTA = getattr(settings, 'JWT_EXPIRATION_DELTA', datetime.timede
 
 JWT_ALLOW_REFRESH = getattr(settings, 'JWT_ALLOW_REFRESH', False)
 
-JWT_REFRESH_EXPIRATION_DELTA = getattr(settings, 'JWT_REFRESH_EXPIRATION_DELTA', datetime.timedelta(seconds=300))
+JWT_REFRESH_EXPIRATION_DELTA = getattr(settings, 'JWT_REFRESH_EXPIRATION_DELTA', datetime.timedelta(days=7))
 
 JWT_AUTH_HEADER_PREFIX = getattr(settings, 'JWT_AUTH_HEADER_PREFIX', 'Bearer')
 

@@ -1,10 +1,66 @@
-from datetime import datetime
+from datetime import datetime, timezone
 import importlib
 import uuid
 
+from django.http import JsonResponse
 from django.contrib.auth import get_user_model
 
 import jwt
+
+
+def get_impersonated_response(request, user_id):
+
+    jwt_payload_handler = settings.JWT_PAYLOAD_HANDLER
+    jwt_encode_handler = settings.JWT_ENCODE_HANDLER
+
+    user = get_user_model().objects.get(pk=user_id)
+    payload = jwt_payload_handler(user)
+    # Include original issued at time for a brand new token,
+    # to allow token refresh
+    if settings.JWT_ALLOW_REFRESH:
+        payload['iat'] = datetime.now(timezone.utc).timestamp()
+
+    request.user = user
+
+    token = jwt_encode_handler(payload)
+
+    response = JsonResponse({
+        'token': token,
+        'expiresIn': settings.JWT_EXPIRATION_DELTA.total_seconds()
+    })
+
+    if settings.JWT_AUTH_COOKIE is not None:
+        expiration = datetime.now(timezone.utc) + settings.JWT_EXPIRATION_DELTA
+        response.set_cookie(
+            settings.JWT_AUTH_COOKIE,
+            token,
+            max_age=None,
+            expires=expiration,
+            httponly=True,
+            # samesite="Strict"
+        )
+
+    return response
+
+
+def add_jwt_cookie(response, user):
+
+    jwt_payload_handler = settings.JWT_PAYLOAD_HANDLER
+    jwt_encode_handler = settings.JWT_ENCODE_HANDLER
+
+    payload = jwt_payload_handler(user)
+    if settings.JWT_ALLOW_REFRESH:
+        payload['iat'] = datetime.now(timezone.utc).timestamp()
+    token = jwt_encode_handler(payload)
+    expiration = datetime.now(timezone.utc) + settings.JWT_EXPIRATION_DELTA
+    response.set_cookie(
+        settings.JWT_AUTH_COOKIE,
+        token,
+        max_age=None,
+        expires=expiration,
+        httponly=True,
+        # samesite="Strict"
+    )
 
 
 _blacklist_backend = None
@@ -57,7 +113,7 @@ def jwt_payload_handler(user):
         "user_id": user.pk,
         username_field: username,
         "token_type": "access",
-        "exp": datetime.utcnow() + settings.JWT_EXPIRATION_DELTA
+        "exp": datetime.now(timezone.utc) + settings.JWT_EXPIRATION_DELTA
     }
 
     if hasattr(user, 'email'):
@@ -85,8 +141,8 @@ def jwt_refresh_payload_handler(user):
         "user_id": user.pk,
         "token_type": "refresh",
         "jti": uuid.uuid4().hex,
-        "iat": datetime.utcnow(),
-        "exp": datetime.utcnow() + settings.JWT_REFRESH_EXPIRATION_DELTA,
+        "iat": datetime.now(timezone.utc),
+        "exp": datetime.now(timezone.utc) + settings.JWT_REFRESH_EXPIRATION_DELTA,
     }
 
     if settings.JWT_AUDIENCE is not None:

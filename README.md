@@ -221,8 +221,9 @@ Specify a custom function to generate the refresh token payload. Must include a
 
 ### JWT_REFRESH_TOKEN_ROTATION
 When `True`, every refresh returns a new refresh token and blacklists the one
-just used (reuse detection / requires Redis). Set to `False` to keep using the
-same refresh token until it expires.
+just used (reuse detection), using the configured `JWT_BLACKLIST_BACKEND`
+(database by default). Set to `False` to keep using the same refresh token
+until it expires.
 
 Default is `True`.
 
